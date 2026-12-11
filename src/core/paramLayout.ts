@@ -207,12 +207,52 @@ function isArrow(key: string, byKey: Map<string, InputParam>): boolean {
 }
 
 /**
- * Pack params (+ optional sections) into Akai pages. Without sections, everything is one section in
- * key order. A section ≤4 columns is never split across pages; a larger one flows across pages.
+ * The sections the packer lays out, from v1 `studio.py load_params` (KEEP), so no parameter goes missing:
+ *   - With sections: unknown keys are dropped, and every parameter no section lists is gathered, in index
+ *     order, into a trailing "More" section (v1 did exactly this; without it those params got no control).
+ *   - Without sections: params are grouped by key prefix (`osc_wave`, `osc_tune` → "OSC"), groups in order
+ *     of first appearance. Unlike v1, a prefix only forms a group when ≥2 params share it: Akai gives every
+ *     section its own Q-Link column, so v1's one-frame-per-lone-key would waste a column per param. Lone
+ *     keys share one unlabelled section, which is also the whole result when no prefix repeats (as before).
+ */
+export function deriveSections(params: InputParam[], sections?: Section[]): Section[] {
+  const known = new Set(params.map((p) => p.key));
+  if (sections && sections.length) {
+    const seen = new Set<string>();
+    const out: Section[] = [];
+    for (const s of sections) {
+      const keys = s.keys.filter((k) => known.has(k) && !seen.has(k));
+      keys.forEach((k) => seen.add(k));
+      if (keys.length) out.push({ label: s.label, keys });
+    }
+    const rest = params.map((p) => p.key).filter((k) => !seen.has(k));
+    if (rest.length) out.push({ label: "More", keys: rest });
+    return out;
+  }
+  const prefixOf = (k: string) => (k.includes("_") ? k.split("_")[0] : "");
+  const counts = new Map<string, number>();
+  for (const p of params) {
+    const pre = prefixOf(p.key);
+    if (pre) counts.set(pre, (counts.get(pre) ?? 0) + 1);
+  }
+  const groups = new Map<string, string[]>(); // insertion order = first appearance
+  for (const p of params) {
+    const pre = prefixOf(p.key);
+    const g = pre && counts.get(pre)! >= 2 ? pre : "";
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g)!.push(p.key);
+  }
+  return [...groups].map(([g, keys]) => ({ label: g.toUpperCase(), keys }));
+}
+
+/**
+ * Pack params (+ optional sections) into Akai pages; sections come from `deriveSections`. A section ≤4
+ * columns is never split across pages; a larger one starts on a fresh page and flows across pages (v1's
+ * rule: a section bigger than a page never shares its first page with the one before it).
  */
 export function packLayout(params: InputParam[], sections?: Section[]): Layout {
   const byKey = new Map(params.map((p) => [p.key, p]));
-  const secs: Section[] = sections && sections.length ? sections : [{ label: "", keys: params.map((p) => p.key) }];
+  const secs = deriveSections(params, sections);
 
   // Each column carries its section label (for tab naming). Build columns section by section.
   type Col = { label: string; controls: PlacedControl[] };
@@ -245,7 +285,7 @@ export function packLayout(params: InputParam[], sections?: Section[]): Layout {
     const cols = chunk(controls, ROWS_PER_COL).map((c) => ({ label: sec.label, controls: c }));
     // Keep a page-sized-or-smaller section whole: start a new page if it won't fit in what's left.
     const remaining = COLS_PER_PAGE - curPage().length;
-    if (cols.length <= COLS_PER_PAGE && cols.length > remaining && curPage().length > 0) pagesCols.push([]);
+    if (curPage().length > 0 && (cols.length > COLS_PER_PAGE || cols.length > remaining)) pagesCols.push([]);
     for (const col of cols) {
       if (curPage().length === COLS_PER_PAGE) pagesCols.push([]);
       curPage().push(col);
