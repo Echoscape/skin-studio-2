@@ -2,7 +2,7 @@
 // (a ≤4-column section is never split across pages), tab naming, and — the real gate — that the whole
 // chain (packLayout → toUiJson + toParamsJson → uiBuilder.generate) produces a valid TUI.json.
 // Run: npx tsx test/paramPack.golden.ts
-import { packLayout, toUiJson, toParamsJson, type InputParam, type Section } from "../src/core/paramLayout.ts";
+import { deriveSections, packLayout, toUiJson, toParamsJson, type InputParam, type Section } from "../src/core/paramLayout.ts";
 import { generate, type KitInfo, type KitAssets } from "../src/core/uiBuilder.ts";
 import * as fs from "fs";
 import * as path from "path";
@@ -109,6 +109,57 @@ console.log("Case 5: a momentary control is placed, but not yet simple-emittable
   let threw = false;
   try { toUiJson(layout); } catch { threw = true; }
   check("toUiJson refuses full-TUI (placed, not dropped)", threw);
+}
+
+// --- Case 6: sections leave some params out → they land in a trailing "More" section (v1 rule) ------
+console.log("Case 6: unlisted params → More");
+{
+  const params: InputParam[] = [
+    { key: "cutoff", name: "Cutoff" }, { key: "reso", name: "Resonance" },
+    { key: "drive", name: "Drive" }, { key: "tone", name: "Tone" },
+  ];
+  const sections: Section[] = [{ label: "Filter", keys: ["cutoff", "reso", "ghost"] }];
+  check("deriveSections adds More", JSON.stringify(deriveSections(params, sections)) ===
+    JSON.stringify([{ label: "Filter", keys: ["cutoff", "reso"] }, { label: "More", keys: ["drive", "tone"] }]));
+  const { layout } = buildTui(params, sections);
+  const placed = layout.pages.flatMap((p: any) => p.slots.filter(Boolean).map((s: any) => s.param.key));
+  check("every param placed", JSON.stringify(placed.sort()) === JSON.stringify(["cutoff", "drive", "reso", "tone"]), placed.join(","));
+  check("tab FILTER / MORE", layout.pages[0].name === "FILTER / MORE", layout.pages[0].name);
+  check("a key in two sections is placed once", deriveSections(params, [{ label: "A", keys: ["cutoff"] }, { label: "B", keys: ["cutoff", "reso"] }])[1].keys.join() === "reso");
+}
+
+// --- Case 7: no sections, shared key prefixes → one section per prefix (v1 rule), lone keys shared ---
+console.log("Case 7: no sections → grouped by key prefix");
+{
+  const params: InputParam[] = [
+    { key: "volume", name: "Volume" },
+    { key: "osc_wave", name: "Wave", options: ["Saw", "Sq"] }, { key: "osc_tune", name: "Tune" },
+    { key: "flt_cutoff", name: "Cutoff" }, { key: "flt_reso", name: "Reso" }, { key: "flt_drive", name: "Drive" },
+    { key: "glide", name: "Glide" }, { key: "fx_mix", name: "FX Mix" },
+  ];
+  const secs = deriveSections(params);
+  check("sections in first-appearance order", JSON.stringify(secs.map((s) => s.label)) === JSON.stringify(["", "OSC", "FLT"]), JSON.stringify(secs.map((s) => s.label)));
+  check("lone keys (incl. single-use prefix) share one section", secs[0].keys.join() === "volume,glide,fx_mix", secs[0].keys.join());
+  const { layout, tui } = buildTui(params);
+  check("one page", layout.pages.length === 1, `got ${layout.pages.length}`);
+  check("col1 = OSC", JSON.stringify(col(layout, 0, 1)) === JSON.stringify(["osc_wave", "osc_tune"]));
+  check("col2 = FLT", JSON.stringify(col(layout, 0, 2)) === JSON.stringify(["flt_cutoff", "flt_reso", "flt_drive"]));
+  check("tab name OSC / FLT", layout.pages[0].name === "OSC / FLT", layout.pages[0].name);
+  check("TUI builds", tui.pageData.tabs.length === 1);
+}
+
+// --- Case 8: a section bigger than a page starts its own page (v1 rule) -----------------------------
+console.log("Case 8: MAIN(2) + LFO(18) → LFO starts on page 2");
+{
+  const params: InputParam[] = [{ key: "m0", name: "M0" }, { key: "m1", name: "M1" },
+    ...Array.from({ length: 18 }, (_, i) => ({ key: `l${i}`, name: `L${i}` }))];
+  const sections: Section[] = [{ label: "Main", keys: ["m0", "m1"] }, { label: "LFO", keys: params.slice(2).map((p) => p.key) }];
+  const { layout, tui } = buildTui(params, sections);
+  check("three pages", layout.pages.length === 3, `got ${layout.pages.length}`);
+  check("page0 is MAIN only", layout.pages[0].name === "MAIN", layout.pages[0].name);
+  check("page1 starts with l0", col(layout, 1, 0)[0] === "l0");
+  check("page2 holds l16,l17", JSON.stringify(col(layout, 2, 0)) === JSON.stringify(["l16", "l17"]));
+  check("TUI has 3 tabs", tui.pageData.tabs.length === 3);
 }
 
 console.log(fails ? `\n${fails} assertion(s) failed` : `\nAll packer assertions pass (chain builds TUI.json via uiBuilder)`);

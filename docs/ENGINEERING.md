@@ -37,7 +37,7 @@ decision). So modules split by which oracle they are gated against:
 | **`uiBuilder`** (ui.json → TUI.json/Q-Links.json) | **SDK `gen_ui.py`** | ✅ `src/core/uiBuilder.ts` | ✅ 3 fixtures byte-for-byte: knob/switch/bipolar, fader/slider-menu/visibleWhen, auto no-ui |
 | `uiKit` (kit PNG assets + kit.json) | SDK `make_ui_kit.py` | ✅ `src/core/uiKit.ts` | ✅ 18 PNGs + manifest byte-for-byte (`uikit/mpc-red.sha256.json`); verified exact across all 6 themes + custom accent |
 | auto-layout — widget selector (extension) | Akai-first (plan Ledger 1) | ✅ `src/core/paramLayout.ts` `widgetFor` | ✅ 16 cases |
-| auto-layout — packer + ui.json emit (extension) | v1 packer knowledge, Akai widgets | ✅ `paramLayout.ts` `packLayout`/`toUiJson`/`toParamsJson` | ✅ chain builds TUI.json via uiBuilder (5 cases) |
+| auto-layout — packer + ui.json emit (extension) | v1 packer knowledge, Akai widgets | ✅ `paramLayout.ts` `deriveSections`/`packLayout`/`toUiJson`/`toParamsJson` | ✅ chain builds TUI.json via uiBuilder (8 cases). v1 `load_params` rules kept: params no section lists go to a trailing **More** section; without sections, keys are grouped by shared prefix (`osc_*` → OSC; ≥2 per group, lone keys share one section); a section bigger than a page starts its own page |
 | auto-layout — full-TUI button + readout (extension) | Akai full TUI (ui-reference) | ✅ `uiBuilder.generateFromControls` + `paramLayout.toControlSpecs` | ✅ `fullTui.golden.ts` + **HARDWARE-VERIFIED on MPC Live III (3.10.1, aarch64)**: tabs load (no silent fail), button renders + focuses on touch, readout non-interactive. (Via a standalone test plugin — bypasses the device's Plugin-Manager sync.) |
 | auto-layout — param loader/importer (extension) | v1 `params.py` + schwung adapter | ✅ `paramLayout.loadParamFile` | ✅ 4 cases (array / {params,sections} / module.json) |
 | full-TUI stepper (NumericOverlay) | Akai full TUI | ✅ `uiBuilder` stepper + `numeric overlay` (conditional) | ✅ `fullTui.golden.ts` + **HARDWARE-VERIFIED (Live III 3.10.1)**: renders as a value field, double-tap opens the numeric keypad |
@@ -58,7 +58,7 @@ Docker. NB: the kit raster passes through libm transcendentals and V8's fdlibm d
 libm in the last ULP on ~half of inputs; it was verified that this never survives 8-bit quantization
 here, so the gate is exact PNG hash. zlib is identical (1.3.1) both sides.
 
-**Next unit:** the extensions layer, gated against v1: params/auto-layout (`params.py`, `studio.py auto`),
+**Next unit:** the rest of the extensions layer (params/auto-layout from `params.py` + `studio.py auto` is done, above):
 the `html_art` renderer, then looks/assets/hardware (`skin_assets.py`, `shadow_skin.py`). These are opt-in
 on the Akai base, never defaults.
 
